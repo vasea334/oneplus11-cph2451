@@ -98,6 +98,13 @@ if [ -e /etc/maintenance ]; then
         [ "$(ls -d /sys/block/sd* 2>/dev/null | wc -l)" -ge 6 ] && break
         sleep 1
     done
+    for disk in sda sdb sdc sdd sde sdf; do
+        if [ ! -b "/dev/$disk" ]; then
+            echo "INSTALLER: missing UFS disk $disk" > /dev/kmsg
+            exit 1
+        fi
+    done
+
     for b in /sys/class/block/sd*; do
         [ -e "$b" ] || continue
         blockdev --setro "/dev/${b##*/}"
