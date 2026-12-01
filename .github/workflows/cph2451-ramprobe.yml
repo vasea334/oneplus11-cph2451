@@ -63,7 +63,7 @@ jobs:
             "$(command -v busybox)" \
             /var/tmp/ramprobe/gen_init_cpio \
             /var/tmp/ramprobe \
-            cph2451-ramprobe-v1
+            cph2451-ramprobe-v2
 
       - name: Build CPH2451 kernel
         run: |
@@ -76,13 +76,17 @@ jobs:
             /var/tmp/kernel-out \
             /var/tmp/kernel-pkg \
             /var/tmp/ramprobe/firstboot.cpio \
-            -cph2451-ramprobe-v1
+            -cph2451-ramprobe-v2
 
       - name: Prepare artifacts
         run: |
+          grep -Fx '# CONFIG_SCSI_UFSHCD is not set' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_USB_CONFIGFS_NCM=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_USB_DWC3_QCOM=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_ARM64_FDT_HANDOFF=y' /var/tmp/kernel-pkg/kernel.config
           mkdir -p dist
           cp /var/tmp/kernel-pkg/boot.img \
-            dist/boot-cph2451-ramprobe.img
+            dist/boot-cph2451-ramprobe-v2.img
           cp /var/tmp/kernel-pkg/kernel.config dist/
           cp /var/tmp/kernel-pkg/kernel-base.commit dist/
           cp /var/tmp/kernel-pkg/kernel-changes.patch dist/
@@ -95,6 +99,6 @@ jobs:
       - name: Upload RAM probe
         uses: actions/upload-artifact@v4
         with:
-          name: cph2451-ramprobe-v1
+          name: cph2451-ramprobe-v2
           path: dist/
           retention-days: 14
