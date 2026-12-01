@@ -21,12 +21,25 @@ replace_once(
     """	struct ufs_hw_queue *hwq = NULL;
 
 	/* CPH2451 diagnostic RAM probe: SCSI read-only allowlist. */
-	switch (cmd->cmnd[0]) {
+	if (cmd->sc_data_direction == DMA_TO_DEVICE ||
+        cmd->sc_data_direction == DMA_BIDIRECTIONAL)
+        goto ramprobe_blocked;
+
+    switch (cmd->cmnd[0]) {
 	case TEST_UNIT_READY:
 	case REQUEST_SENSE:
 	case INQUIRY:
 	case READ_CAPACITY:
-	case SERVICE_ACTION_IN_16:
+	case START_STOP:
+        if (cmd->device->lun == 49488 &&
+            cmd->sc_data_direction == DMA_NONE)
+            break;
+        goto ramprobe_blocked;
+    case SERVICE_ACTION_IN_16:
+        if ((cmd->cmnd[1] & 0x1f) == 0x10 &&
+            cmd->sc_data_direction == DMA_FROM_DEVICE)
+            break;
+        goto ramprobe_blocked;
 	case REPORT_LUNS:
 	case MODE_SENSE:
 	case MODE_SENSE_10:
@@ -36,6 +49,7 @@ replace_once(
 	case READ_16:
 		break;
 	default:
+    ramprobe_blocked:
 		pr_warn_ratelimited("RAMPROBE_RO: blocked SCSI opcode 0x%02x\\n",
 				    cmd->cmnd[0]);
 		set_host_byte(cmd, DID_ERROR);
