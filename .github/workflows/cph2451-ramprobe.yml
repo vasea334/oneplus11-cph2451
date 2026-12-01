@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - cph2451-linux
+      - cph2451-ramprobe-v3
 
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
             f2941a66b02ad4e71ca2b219368bac57c8bf8c50
           git -C /var/tmp/kernel checkout FETCH_HEAD
           sh tools/apply-kernel-patches.sh /var/tmp/kernel
+          python3 tools/ramprobe-v3-protection.py /var/tmp/kernel
 
       - name: Fetch Android boot tools
         run: |
@@ -63,7 +64,7 @@ jobs:
             "$(command -v busybox)" \
             /var/tmp/ramprobe/gen_init_cpio \
             /var/tmp/ramprobe \
-            cph2451-ramprobe-v2
+            cph2451-ramprobe-v3
 
       - name: Build CPH2451 kernel
         run: |
@@ -76,17 +77,23 @@ jobs:
             /var/tmp/kernel-out \
             /var/tmp/kernel-pkg \
             /var/tmp/ramprobe/firstboot.cpio \
-            -cph2451-ramprobe-v2
+            -cph2451-ramprobe-v3
 
       - name: Prepare artifacts
         run: |
-          grep -Fx '# CONFIG_SCSI_UFSHCD is not set' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_SCSI_UFSHCD=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_SCSI_UFS_QCOM=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_PHY_QCOM_QMP_UFS=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx '# CONFIG_SCSI_UFS_BSG is not set' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx '# CONFIG_BLK_DEV_BSG is not set' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx '# CONFIG_CHR_DEV_SG is not set' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx '# CONFIG_RPMB is not set' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_USB_CONFIGFS_NCM=y' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_USB_DWC3_QCOM=y' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_ARM64_FDT_HANDOFF=y' /var/tmp/kernel-pkg/kernel.config
           mkdir -p dist
           cp /var/tmp/kernel-pkg/boot.img \
-            dist/boot-cph2451-ramprobe-v2.img
+            dist/boot-cph2451-ramprobe-v3.img
           cp /var/tmp/kernel-pkg/kernel.config dist/
           cp /var/tmp/kernel-pkg/kernel-base.commit dist/
           cp /var/tmp/kernel-pkg/kernel-changes.patch dist/
@@ -99,6 +106,6 @@ jobs:
       - name: Upload RAM probe
         uses: actions/upload-artifact@v4
         with:
-          name: cph2451-ramprobe-v2
+          name: cph2451-ramprobe-v3
           path: dist/
           retention-days: 14
