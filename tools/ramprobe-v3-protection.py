@@ -26,6 +26,8 @@ replace_once(
 	case REQUEST_SENSE:
 	case INQUIRY:
 	case READ_CAPACITY:
+		break;
+
 	case START_STOP:
         if (cmd->device->lun == 49488 &&
             cmd->sc_data_direction == DMA_NONE)
