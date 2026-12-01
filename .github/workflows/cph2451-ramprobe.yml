@@ -2,6 +2,9 @@ name: CPH2451 Linux RAM Probe
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - cph2451-linux
 
 permissions:
   contents: read
