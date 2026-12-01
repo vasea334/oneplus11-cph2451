@@ -50,7 +50,7 @@
 			stock-compatible = "qcom,kalama-mtp";
 			stock-model = "Qualcomm Technologies, Inc. Kalama MTP,salami";
 			/* Observed /chosen/bootargs word, not a root property. */
-			stock-bootargs = "oplusboot.prjname=22811";
+			stock-bootargs = "oplusboot.prjname=22861";
 			/* No keep-initrd: use the built-in BusyBox initramfs. */
 		};
 	};

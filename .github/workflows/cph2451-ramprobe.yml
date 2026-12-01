@@ -1,0 +1,97 @@
+name: CPH2451 Linux RAM Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex busybox-static \
+            gcc make git cpio libssl-dev \
+            libelf-dev pahole python3 \
+            dpkg-dev zstd xz-utils \
+            gcc-aarch64-linux-gnu
+
+      - name: Fetch kernel
+        run: |
+          git init /var/tmp/kernel
+          git -C /var/tmp/kernel fetch --depth=1 \
+            https://github.com/denialwm/linux-perpetua.git \
+            f2941a66b02ad4e71ca2b219368bac57c8bf8c50
+          git -C /var/tmp/kernel checkout FETCH_HEAD
+          sh tools/apply-kernel-patches.sh /var/tmp/kernel
+
+      - name: Fetch Android boot tools
+        run: |
+          git init /var/tmp/mkbootimg
+          git -C /var/tmp/mkbootimg fetch --depth=1 \
+            https://android.googlesource.com/platform/system/tools/mkbootimg \
+            954bc3ead5e679005fddf3484d247f2557b3c2c9
+          git -C /var/tmp/mkbootimg checkout FETCH_HEAD
+
+          git init /var/tmp/avb
+          git -C /var/tmp/avb fetch --depth=1 \
+            https://android.googlesource.com/platform/external/avb \
+            c92ce4cb9a1b6d20a1bc11b7e5864af9f78615bb
+          git -C /var/tmp/avb checkout FETCH_HEAD
+
+      - name: Build minimal initramfs
+        run: |
+          mkdir -p /var/tmp/ramprobe
+
+          gcc -O2 \
+            /var/tmp/kernel/usr/gen_init_cpio.c \
+            -o /var/tmp/ramprobe/gen_init_cpio
+
+          sh tools/build-ramfs.sh \
+            "$(command -v busybox)" \
+            /var/tmp/ramprobe/gen_init_cpio \
+            /var/tmp/ramprobe \
+            cph2451-ramprobe-v1
+
+      - name: Build CPH2451 kernel
+        run: |
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export MKBOOTIMG=/var/tmp/mkbootimg/mkbootimg.py
+          export AVBTOOL=/var/tmp/avb/avbtool.py
+
+          sh tools/build-kernel.sh \
+            /var/tmp/kernel \
+            /var/tmp/kernel-out \
+            /var/tmp/kernel-pkg \
+            /var/tmp/ramprobe/firstboot.cpio \
+            -cph2451-ramprobe-v1
+
+      - name: Prepare artifacts
+        run: |
+          mkdir -p dist
+          cp /var/tmp/kernel-pkg/boot.img \
+            dist/boot-cph2451-ramprobe.img
+          cp /var/tmp/kernel-pkg/kernel.config dist/
+          cp /var/tmp/kernel-pkg/kernel-base.commit dist/
+          cp /var/tmp/kernel-pkg/kernel-changes.patch dist/
+          cp /var/tmp/ramprobe/rootfs.list dist/
+
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload RAM probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: cph2451-ramprobe-v1
+          path: dist/
+          retention-days: 14
