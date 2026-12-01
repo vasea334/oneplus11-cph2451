@@ -21,11 +21,7 @@ replace_once(
     """	struct ufs_hw_queue *hwq = NULL;
 
 	/* CPH2451 diagnostic RAM probe: SCSI read-only allowlist. */
-	if (cmd->sc_data_direction == DMA_TO_DEVICE ||
-        cmd->sc_data_direction == DMA_BIDIRECTIONAL)
-        goto ramprobe_blocked;
-
-    switch (cmd->cmnd[0]) {
+	switch (cmd->cmnd[0]) {
 	case TEST_UNIT_READY:
 	case REQUEST_SENSE:
 	case INQUIRY:
