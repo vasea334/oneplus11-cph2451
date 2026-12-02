@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - cph2451-v6
+      - cph2451-v7
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
 
       - name: Build full installer initramfs
         run: |
-          sh tools/build-full-initramfs.sh /var/tmp/kernel /var/tmp/ramprobe cph2451-v6
+          sh tools/build-full-initramfs.sh /var/tmp/kernel /var/tmp/ramprobe cph2451-v7
 
       - name: Build CPH2451 kernel
         run: |
@@ -66,7 +66,7 @@ jobs:
             /var/tmp/kernel-out \
             /var/tmp/kernel-pkg \
             /var/tmp/ramprobe/firstboot.cpio \
-            -cph2451-v6
+            -cph2451-v7
 
       - name: Prepare artifacts
         run: |
@@ -87,10 +87,11 @@ jobs:
           grep -Fx 'CONFIG_ZSMALLOC=y' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_EROFS_FS=y' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_EROFS_FS_ZIP=y' /var/tmp/kernel-pkg/kernel.config
+          grep -Fx 'CONFIG_SM_GPUCC_8550=y' /var/tmp/kernel-pkg/kernel.config
           grep -Fx 'CONFIG_LZ4_DECOMPRESS=y' /var/tmp/kernel-pkg/kernel.config
           mkdir -p dist
           cp /var/tmp/kernel-pkg/boot.img \
-            dist/boot-cph2451-v6.img
+            dist/boot-cph2451-v7.img
           cp /var/tmp/kernel-pkg/linux-image-*.deb dist/
           cp /var/tmp/kernel-pkg/kernel.config dist/
           cp /var/tmp/kernel-pkg/kernel-base.commit dist/
@@ -104,6 +105,6 @@ jobs:
       - name: Upload RAM probe
         uses: actions/upload-artifact@v4
         with:
-          name: cph2451-v6
+          name: cph2451-v7
           path: dist/
           retention-days: 14
