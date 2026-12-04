@@ -1,0 +1,183 @@
+diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
+--- a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
++++ b/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
+@@ -9,6 +9,7 @@
+ #include <linux/device.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/mutex.h>
+ #include <linux/regulator/consumer.h>
+ 
+@@ -37,6 +38,7 @@
+ 	struct gpio_desc *vout_gpio;
+ 	struct gpio_desc *vsync_mux_gpio;
+ 	struct iris7_bypass *iris;
++	bool fs_panel;
+ 	struct mutex lock;
+ 	const struct amb670yf07_rate *rate;
+ 	bool prepared;
+@@ -133,6 +135,25 @@
+ 	ret = amb670yf07_send_cmds(ctx, ctx->rate->on, ctx->rate->num_on, true);
+ 	if (ret)
+ 		return ret;
++	if (ctx->fs_panel) {
++		u8 id[3] = { 0 };
++		u8 power = 0;
++		ssize_t n;
++		int i;
++
++		for (i = 0; i < 3; i++) {
++			n = mipi_dsi_dcs_read(ctx->dsi, 0xda + i,
++					      &id[i], 1);
++			dev_info(&ctx->dsi->dev,
++				 "FS DCS 0x%02x: ret=%zd value=0x%02x\n",
++				 0xda + i, n, id[i]);
++		}
++
++		n = mipi_dsi_dcs_read(ctx->dsi, 0x0a, &power, 1);
++		dev_info(&ctx->dsi->dev,
++			 "FS power mode: ret=%zd value=0x%02x\n",
++			 n, power);
++	}
+ 	dev_info(&ctx->dsi->dev, "WQHD%u initialization complete\n", ctx->rate->hz);
+ 	return 0;
+ }
+@@ -187,7 +208,9 @@
+ 	ctx = amb670yf07_active;
+ 	if (ctx) {
+ 		mutex_lock(&ctx->lock);
+-		if (ctx->prepared && ctx->enabled && ctx->rate != rate)
++		if (ctx->fs_panel && hz != 60)
++			ret = -EINVAL;
++		else if (ctx->prepared && ctx->enabled && ctx->rate != rate)
+ 			ret = amb670yf07_switch_rate_locked(ctx, rate);
+ 		else
+ 			ctx->rate = rate;
+@@ -222,7 +245,9 @@
+ 	ctx = amb670yf07_active;
+ 	if (ctx) {
+ 		mutex_lock(&ctx->lock);
+-		if (ctx->prepared && ctx->enabled) {
++		if (ctx->fs_panel && enable) {
++			ret = -EOPNOTSUPP;
++		} else if (ctx->prepared && ctx->enabled) {
+ 			ret = amb670yf07_apply_hbm_locked(ctx, enable);
+ 			if (!ret) {
+ 				ctx->hbm = enable;
+@@ -253,7 +278,7 @@
+ 
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+ 	gpiod_set_value_cansleep(ctx->vout_gpio, 0);
+-	ret = iris7_bypass_power_off(ctx->iris);
++	ret = ctx->fs_panel ? 0 : iris7_bypass_power_off(ctx->iris);
+ 	if (ret)
+ 		dev_err(&ctx->dsi->dev, "failed to power off Iris: %d\n", ret);
+ 	err = regulator_disable(ctx->supplies[1].consumer);
+@@ -281,12 +306,12 @@
+ 		unsigned int vref = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
+ 		mode_rate = amb670yf07_find_rate(vref);
+ 	}
+-	if (mode_rate) {
++	if (mode_rate && !ctx->fs_panel) {
+ 		ctx->rate = mode_rate;
+ 		refresh = mode_rate->hz;
+ 	}
+ 
+-	ret = iris7_bypass_power_on(ctx->iris);
++	ret = ctx->fs_panel ? 0 : iris7_bypass_power_on(ctx->iris);
+ 	if (ret) {
+ 		mutex_unlock(&ctx->lock);
+ 		return dev_err_probe(&ctx->dsi->dev, ret, "Iris power-on failed\n");
+@@ -303,13 +328,15 @@
+ 	}
+ 
+ 	gpiod_set_value_cansleep(ctx->vout_gpio, 1);
+-	ret = iris7_bypass_reset_and_wait(ctx->iris);
+-	if (ret)
+-		goto power_off;
+-	ret = gpiod_direction_output(ctx->vsync_mux_gpio, 0);
+-	if (ret)
+-		goto power_off;
+-	dev_info(&ctx->dsi->dev, "vsync source: TP/TSP\n");
++	if (!ctx->fs_panel) {
++		ret = iris7_bypass_reset_and_wait(ctx->iris);
++		if (ret)
++			goto power_off;
++		ret = gpiod_direction_output(ctx->vsync_mux_gpio, 0);
++		if (ret)
++			goto power_off;
++		dev_info(&ctx->dsi->dev, "vsync source: TP/TSP\n");
++	}
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 	usleep_range(10000, 10100);
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+@@ -335,7 +362,7 @@
+ iris_off:
+ 	ctx->prepared = false;
+ 	ctx->enabled = false;
+-	err = iris7_bypass_power_off(ctx->iris);
++	err = ctx->fs_panel ? 0 : iris7_bypass_power_off(ctx->iris);
+ 	if (err)
+ 		dev_err(&ctx->dsi->dev, "Iris rollback failed: %d\n", err);
+ 	mutex_unlock(&ctx->lock);
+@@ -431,6 +458,10 @@
+ 
+ 		if (!mode)
+ 			continue;
++		if (ctx->fs_panel && r->hz != 60) {
++			drm_mode_destroy(connector->dev, mode);
++			continue;
++		}
+ 		drm_mode_set_name(mode);
+ 		drm_mode_probed_add(connector, mode);
+ 		count++;
+@@ -493,12 +524,20 @@
+ 		return PTR_ERR(ctx);
+ 	mutex_init(&ctx->lock);
+ 	ctx->dsi = dsi;
+-	ctx->rate = amb670yf07_find_rate(refresh);
++	ctx->fs_panel = of_device_is_compatible(dev->of_node,
++					       "samsung,amb670yf07-fs");
++	ctx->rate = amb670yf07_find_rate(ctx->fs_panel ? 60 : refresh);
++	if (ctx->fs_panel)
++		refresh = 60;
++	dev_info(dev, "Panel variant: %s\n",
++		 ctx->fs_panel ? "FS experimental" : "CS with Iris7");
+ 	if (!ctx->rate)
+ 		return dev_err_probe(dev, -EINVAL, "unsupported refresh %u Hz\n", refresh);
+-	ctx->iris = devm_iris7_bypass_get(dev);
+-	if (IS_ERR(ctx->iris))
+-		return dev_err_probe(dev, PTR_ERR(ctx->iris), "failed to acquire Iris resources\n");
++	if (!ctx->fs_panel) {
++		ctx->iris = devm_iris7_bypass_get(dev);
++		if (IS_ERR(ctx->iris))
++			return dev_err_probe(dev, PTR_ERR(ctx->iris), "failed to acquire Iris resources\n");
++	}
+ 	ctx->dsc = amb670yf07_dsc;
+ 	ctx->supplies[0].supply = "vddio";
+ 	ctx->supplies[1].supply = "vci";
+@@ -517,9 +556,12 @@
+ 	ctx->vout_gpio = devm_gpiod_get(dev, "vout", GPIOD_OUT_LOW);
+ 	if (IS_ERR(ctx->vout_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->vout_gpio), "failed to get vout\n");
+-	ctx->vsync_mux_gpio = devm_gpiod_get(dev, "vsync-mux", GPIOD_ASIS);
+-	if (IS_ERR(ctx->vsync_mux_gpio))
+-		return dev_err_probe(dev, PTR_ERR(ctx->vsync_mux_gpio), "failed to get vsync mux\n");
++	if (!ctx->fs_panel) {
++		ctx->vsync_mux_gpio = devm_gpiod_get(dev, "vsync-mux", GPIOD_ASIS);
++		if (IS_ERR(ctx->vsync_mux_gpio))
++			return dev_err_probe(dev, PTR_ERR(ctx->vsync_mux_gpio), "failed to get vsync mux\n");
++
++	}
+ 
+ 	dsi->lanes = 4;
+ 	dsi->format = MIPI_DSI_FMT_RGB888;
+@@ -562,6 +604,7 @@
+ 
+ static const struct of_device_id amb670yf07_of_match[] = {
+ 	{ .compatible = "samsung,amb670yf07-cs" },
++	{ .compatible = "samsung,amb670yf07-fs" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, amb670yf07_of_match);

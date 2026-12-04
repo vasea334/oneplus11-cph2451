@@ -27,7 +27,7 @@
 	pinctrl-0 = <&salami_panel_reset &salami_panel_te>;
 
 	salami_panel: panel@0 {
-		compatible = "samsung,amb670yf07-cs";
+		compatible = "samsung,amb670yf07-fs";
 		reg = <0>;
 		vddio-supply = <&vreg_l12b>;
 		vci-supply = <&vreg_l13b>;
