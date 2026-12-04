@@ -1,4 +1,14 @@
+From 3ecd9102db68ca3a388e7bbd354430ea22d7a7df Mon Sep 17 00:00:00 2001
+From: OnePlus 11 mainline port <noreply@localhost>
+Date: Fri, 4 Dec 2026 12:10:51 +0200
+Subject: [PATCH] drm/panel: amb670yf07: add experimental CPH2451 FS support
+
+---
+ .../gpu/drm/panel/panel-samsung-amb670yf07.c  | 83 ++++++++++++++-----
+ 1 file changed, 63 insertions(+), 20 deletions(-)
+
 diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
+index 8796128..855b532 100644
 --- a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
 +++ b/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c
 @@ -9,6 +9,7 @@
@@ -9,7 +19,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  #include <linux/mutex.h>
  #include <linux/regulator/consumer.h>
  
-@@ -37,6 +38,7 @@
+@@ -37,6 +38,7 @@ struct amb670yf07 {
  	struct gpio_desc *vout_gpio;
  	struct gpio_desc *vsync_mux_gpio;
  	struct iris7_bypass *iris;
@@ -17,7 +27,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	struct mutex lock;
  	const struct amb670yf07_rate *rate;
  	bool prepared;
-@@ -133,6 +135,25 @@
+@@ -133,6 +135,25 @@ static int amb670yf07_init(struct amb670yf07 *ctx)
  	ret = amb670yf07_send_cmds(ctx, ctx->rate->on, ctx->rate->num_on, true);
  	if (ret)
  		return ret;
@@ -43,7 +53,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	dev_info(&ctx->dsi->dev, "WQHD%u initialization complete\n", ctx->rate->hz);
  	return 0;
  }
-@@ -187,7 +208,9 @@
+@@ -187,7 +208,9 @@ static int amb670yf07_refresh_set(const char *val, const struct kernel_param *kp
  	ctx = amb670yf07_active;
  	if (ctx) {
  		mutex_lock(&ctx->lock);
@@ -54,7 +64,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  			ret = amb670yf07_switch_rate_locked(ctx, rate);
  		else
  			ctx->rate = rate;
-@@ -222,7 +245,9 @@
+@@ -222,7 +245,9 @@ static int amb670yf07_hbm_set(const char *val, const struct kernel_param *kp)
  	ctx = amb670yf07_active;
  	if (ctx) {
  		mutex_lock(&ctx->lock);
@@ -65,7 +75,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  			ret = amb670yf07_apply_hbm_locked(ctx, enable);
  			if (!ret) {
  				ctx->hbm = enable;
-@@ -253,7 +278,7 @@
+@@ -253,7 +278,7 @@ static int amb670yf07_power_off(struct amb670yf07 *ctx)
  
  	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
  	gpiod_set_value_cansleep(ctx->vout_gpio, 0);
@@ -74,7 +84,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	if (ret)
  		dev_err(&ctx->dsi->dev, "failed to power off Iris: %d\n", ret);
  	err = regulator_disable(ctx->supplies[1].consumer);
-@@ -281,12 +306,12 @@
+@@ -281,12 +306,12 @@ static int amb670yf07_prepare(struct drm_panel *panel)
  		unsigned int vref = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
  		mode_rate = amb670yf07_find_rate(vref);
  	}
@@ -89,7 +99,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	if (ret) {
  		mutex_unlock(&ctx->lock);
  		return dev_err_probe(&ctx->dsi->dev, ret, "Iris power-on failed\n");
-@@ -303,13 +328,15 @@
+@@ -303,13 +328,15 @@ static int amb670yf07_prepare(struct drm_panel *panel)
  	}
  
  	gpiod_set_value_cansleep(ctx->vout_gpio, 1);
@@ -112,7 +122,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
  	usleep_range(10000, 10100);
  	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-@@ -335,7 +362,7 @@
+@@ -335,7 +362,7 @@ power_off:
  iris_off:
  	ctx->prepared = false;
  	ctx->enabled = false;
@@ -121,7 +131,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	if (err)
  		dev_err(&ctx->dsi->dev, "Iris rollback failed: %d\n", err);
  	mutex_unlock(&ctx->lock);
-@@ -431,6 +458,10 @@
+@@ -431,6 +458,10 @@ static int amb670yf07_get_modes(struct drm_panel *panel,
  
  		if (!mode)
  			continue;
@@ -132,7 +142,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  		drm_mode_set_name(mode);
  		drm_mode_probed_add(connector, mode);
  		count++;
-@@ -493,12 +524,20 @@
+@@ -493,12 +524,20 @@ static int amb670yf07_probe(struct mipi_dsi_device *dsi)
  		return PTR_ERR(ctx);
  	mutex_init(&ctx->lock);
  	ctx->dsi = dsi;
@@ -157,7 +167,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	ctx->dsc = amb670yf07_dsc;
  	ctx->supplies[0].supply = "vddio";
  	ctx->supplies[1].supply = "vci";
-@@ -517,9 +556,12 @@
+@@ -517,9 +556,12 @@ static int amb670yf07_probe(struct mipi_dsi_device *dsi)
  	ctx->vout_gpio = devm_gpiod_get(dev, "vout", GPIOD_OUT_LOW);
  	if (IS_ERR(ctx->vout_gpio))
  		return dev_err_probe(dev, PTR_ERR(ctx->vout_gpio), "failed to get vout\n");
@@ -173,7 +183,7 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  
  	dsi->lanes = 4;
  	dsi->format = MIPI_DSI_FMT_RGB888;
-@@ -562,6 +604,7 @@
+@@ -562,6 +604,7 @@ static void amb670yf07_remove(struct mipi_dsi_device *dsi)
  
  static const struct of_device_id amb670yf07_of_match[] = {
  	{ .compatible = "samsung,amb670yf07-cs" },
@@ -181,3 +191,6 @@ diff --git a/drivers/gpu/drm/panel/panel-samsung-amb670yf07.c b/drivers/gpu/drm/
  	{ }
  };
  MODULE_DEVICE_TABLE(of, amb670yf07_of_match);
+-- 
+2.51.0
+
