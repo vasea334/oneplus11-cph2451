@@ -15,7 +15,8 @@ for p in \
     "$here/patches/kernel-067-v4-touch-vooc-modules.patch" \
     "$here/patches/kernel-068-linux-7.3.5-rollup.patch" \
     "$here/patches/kernel-069-panel-vooc-fixes.patch" \
-    "$here/patches/kernel-070-cph2451-panel-fs.patch"
+    "$here/patches/kernel-070-cph2451-panel-fs.patch" \
+    "$here/patches/kernel-071-cph2451-usb-pd.patch"
 do
     [ -f "$p" ] || { echo "missing patch: $p" >&2; exit 2; }
     GIT_COMMITTER_NAME="OnePlus 11 mainline port" \
