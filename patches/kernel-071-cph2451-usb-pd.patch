@@ -32,7 +32,7 @@ index 746c7da..1139da2 100644
  #define OPLUS_VOOC_HANDSHAKE_MS		8500
  
 +/* Experimental fixed-PDO host policy; ADSP still owns PD and charging. */
-+#define SM8550_PD_TEST_LIMIT_UA		1000000U
++#define SM8550_PD_TEST_LIMIT_UA		1500000U
 +#define SM8550_PD_5V_MIN_UV		4400000U
 +#define SM8550_PD_5V_MAX_UV		5500000U
 +#define SM8550_PD_9V_MIN_UV		8500000U
