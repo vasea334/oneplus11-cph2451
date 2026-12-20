@@ -1,14 +1,14 @@
-From ff608c9498ace717f3d4ac3d2f9364950e23dfcc Mon Sep 17 00:00:00 2001
+From 3e5b83a07748f1334969fa820113aae34b51cf14 Mon Sep 17 00:00:00 2001
 From: AndroLinux <androlinux@localhost>
-Date: Fri, 18 Dec 2026 21:35:58 +0200
-Subject: [PATCH] power: supply: qcom_battmgr: opt-in SM8550 9 V PD experiment
+Date: Sun, 20 Dec 2026 23:53:40 +0200
+Subject: [PATCH] AndroLinux v11 PD and FCC diagnostics
 
 ---
- drivers/power/supply/qcom_battmgr.c | 296 +++++++++++++++++++++++++++-
- 1 file changed, 293 insertions(+), 3 deletions(-)
+ drivers/power/supply/qcom_battmgr.c | 310 +++++++++++++++++++++++++++-
+ 1 file changed, 307 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
-index 746c7da..1139da2 100644
+index 746c7da..ad0f63f 100644
 --- a/drivers/power/supply/qcom_battmgr.c
 +++ b/drivers/power/supply/qcom_battmgr.c
 @@ -8,6 +8,7 @@
@@ -43,7 +43,15 @@ index 746c7da..1139da2 100644
  #define BATTMGR_WLS_PROPERTY_GET	0x34
  #define BATTMGR_WLS_PROPERTY_SET	0x35
  #define WLS_ONLINE			0
-@@ -423,6 +434,12 @@ struct qcom_battmgr_oplus {
+@@ -348,6 +359,7 @@ struct qcom_battmgr_info {
+ 	unsigned int charge_count;
+ 	unsigned int charge_ctrl_start;
+ 	unsigned int charge_ctrl_end;
++	u32 charge_ctrl_limit;
+ 	char model_number[BATTMGR_STRING_LEN];
+ 	char serial_number[BATTMGR_STRING_LEN];
+ 	char oem_info[BATTMGR_STRING_LEN];
+@@ -423,6 +435,12 @@ struct qcom_battmgr_oplus {
  	bool input_suspended;
  	bool charge_inhibited;
  	bool charge_state_valid;
@@ -56,7 +64,38 @@ index 746c7da..1139da2 100644
  	u32 value;
  	struct qcom_battmgr_vooc vooc;
  };
-@@ -1435,8 +1452,12 @@ static int qcom_battmgr_usb_set_property(struct power_supply *psy,
+@@ -629,6 +647,8 @@ static const u8 sm8350_bat_prop_map[] = {
+ 	[POWER_SUPPLY_PROP_POWER_NOW] = BATT_POWER_NOW,
+ 	[POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD] = BATT_CHG_CTRL_START_THR,
+ 	[POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD] = BATT_CHG_CTRL_END_THR,
++	[POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT] = BATT_CHG_CTRL_LIM,
++	[POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX] = BATT_CHG_CTRL_LIM_MAX,
+ };
+ 
+ /*
+@@ -874,6 +894,12 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+ 		val->intval = battmgr->info.charge_ctrl_end;
+ 		break;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
++		val->intval = battmgr->info.charge_ctrl_limit;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
++		val->intval = battmgr->charge_limit.max_ua;
++		break;
+ 	case POWER_SUPPLY_PROP_MANUFACTURE_YEAR:
+ 		val->intval = battmgr->info.year;
+ 		break;
+@@ -1200,6 +1226,8 @@ static const enum power_supply_property sm8550_bat_props[] = {
+ 	POWER_SUPPLY_PROP_POWER_NOW,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
+ };
+ 
+ static const struct power_supply_desc sm8550_bat_psy_desc = {
+@@ -1435,8 +1463,12 @@ static int qcom_battmgr_usb_set_property(struct power_supply *psy,
  	}
  
  	mutex_lock(&battmgr->lock);
@@ -71,7 +110,17 @@ index 746c7da..1139da2 100644
  	mutex_unlock(&battmgr->lock);
  
  	return ret;
-@@ -2299,6 +2320,8 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
+@@ -1977,6 +2009,9 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+ 		case BATT_CHG_CTRL_END_THR:
+ 			battmgr->info.charge_ctrl_end = le32_to_cpu(resp->intval.value);
+ 			break;
++		case BATT_CHG_CTRL_LIM:
++			battmgr->info.charge_ctrl_limit = le32_to_cpu(resp->intval.value);
++			break;
+ 		case BATT_CHG_CTRL_LIM_MAX:
+ 			battmgr->charge_limit.max_ua = le32_to_cpu(resp->intval.value);
+ 			break;
+@@ -2299,6 +2334,8 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
  			 * plug rather than resume a session it lost.
  			 */
  			vooc->blocked = vooc->service_seen;
@@ -80,7 +129,7 @@ index 746c7da..1139da2 100644
  			vooc->service_seen = true;
  			vooc->enabled = false;
  			vooc->handshake = false;
-@@ -2589,6 +2612,7 @@ static DEFINE_MUTEX(qcom_battmgr_vooc_lock);
+@@ -2589,6 +2626,7 @@ static DEFINE_MUTEX(qcom_battmgr_vooc_lock);
  static struct qcom_battmgr *qcom_battmgr_vooc_dev;
  
  static bool vooc_allowed;
@@ -88,7 +137,7 @@ index 746c7da..1139da2 100644
  static unsigned int vooc_cool_down;
  
  static int qcom_battmgr_vooc_param_set(const char *val, const struct kernel_param *kp)
-@@ -2626,6 +2650,33 @@ static const struct kernel_param_ops qcom_battmgr_vooc_ops = {
+@@ -2626,6 +2664,33 @@ static const struct kernel_param_ops qcom_battmgr_vooc_ops = {
  module_param_cb(vooc, &qcom_battmgr_vooc_ops, &vooc_allowed, 0644);
  MODULE_PARM_DESC(vooc, "Allow SUPERVOOC on OnePlus SM8550 boards with USB connector thermistors");
  
@@ -117,12 +166,12 @@ index 746c7da..1139da2 100644
 +	.get = param_get_bool,
 +};
 +module_param_cb(pd_9v, &qcom_battmgr_pd_9v_ops, &pd_9v_allowed, 0644);
-+MODULE_PARM_DESC(pd_9v, "Experimental SM8550 fixed 9 V PDO, 1 A input vote, off by default");
++MODULE_PARM_DESC(pd_9v, "Experimental SM8550 fixed 9 V PDO, 1.5 A input vote, off by default");
 +
  static int qcom_battmgr_vooc_cool_set(const char *val, const struct kernel_param *kp)
  {
  	struct qcom_battmgr *battmgr;
-@@ -2731,6 +2782,232 @@ static const char *qcom_battmgr_vooc_veto(struct qcom_battmgr *battmgr, const in
+@@ -2731,6 +2796,232 @@ static const char *qcom_battmgr_vooc_veto(struct qcom_battmgr *battmgr, const in
  	return NULL;
  }
  
@@ -355,7 +404,7 @@ index 746c7da..1139da2 100644
  /*
   * Decide every few seconds while a charger is attached whether the ADSP may
   * charge fast, and keep USB_VOOCPHY_ENABLE and the PMIC charger in line.
-@@ -2751,7 +3028,9 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
+@@ -2751,7 +3042,9 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
  	if (!battmgr->service_up || !vooc->supported)
  		goto out_unlock;
  	/* Nothing to undo: vooc_param_set queues vooc_check_work immediately on vooc=1. */
@@ -366,7 +415,7 @@ index 746c7da..1139da2 100644
  		goto out_unlock;
  
  	for (i = 0; i < ARRAY_SIZE(vooc->port); i++) {
-@@ -2819,6 +3098,8 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
+@@ -2819,6 +3112,8 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
  		qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_SET,
  					      OPLUS_SM8550_BATT_SET_MATCH_TEMP,
  					      battmgr->status.temperature);
@@ -375,7 +424,7 @@ index 746c7da..1139da2 100644
  out_unlock:
  	mutex_unlock(&battmgr->lock);
  	/* Unplugged with nothing to watch: the next plug event restarts this. */
-@@ -2951,6 +3232,15 @@ static void qcom_battmgr_vooc_teardown(void *data)
+@@ -2951,6 +3246,15 @@ static void qcom_battmgr_vooc_teardown(void *data)
  	cancel_delayed_work_sync(&battmgr->vooc_check_work);
  
  	mutex_lock(&battmgr->lock);
@@ -392,5 +441,5 @@ index 746c7da..1139da2 100644
  	    !qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_SET,
  					   OPLUS_SM8550_USB_VOOCPHY_ENABLE, 0)) {
 -- 
-2.56.1
+2.51.0
 
