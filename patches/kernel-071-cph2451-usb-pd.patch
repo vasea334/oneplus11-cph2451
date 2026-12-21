@@ -1,14 +1,15 @@
-From 3e5b83a07748f1334969fa820113aae34b51cf14 Mon Sep 17 00:00:00 2001
+From dd2a6b0f2f7beeb70f2ea382347311a7d83d76c4 Mon Sep 17 00:00:00 2001
 From: AndroLinux <androlinux@localhost>
-Date: Sun, 20 Dec 2026 23:53:40 +0200
-Subject: [PATCH] AndroLinux v11 PD and FCC diagnostics
+Date: Mon, 21 Dec 2026 09:58:22 +0200
+Subject: [PATCH] power: supply: qcom_battmgr: experimental SM8550 PD and ADSP
+ gauge v12
 
 ---
- drivers/power/supply/qcom_battmgr.c | 310 +++++++++++++++++++++++++++-
- 1 file changed, 307 insertions(+), 3 deletions(-)
+ drivers/power/supply/qcom_battmgr.c | 358 +++++++++++++++++++++++++++-
+ 1 file changed, 355 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
-index 746c7da..ad0f63f 100644
+index 746c7da..394e742 100644
 --- a/drivers/power/supply/qcom_battmgr.c
 +++ b/drivers/power/supply/qcom_battmgr.c
 @@ -8,6 +8,7 @@
@@ -19,15 +20,25 @@ index 746c7da..ad0f63f 100644
  #include <linux/module.h>
  #include <linux/mutex.h>
  #include <linux/nvmem-consumer.h>
-@@ -84,6 +85,7 @@ enum qcom_battmgr_variant {
+@@ -84,6 +85,9 @@ enum qcom_battmgr_variant {
  
  /* Oplus SM8550 reuses 24 for charging enable; 25/26 are PDO/QC controls. */
  #define OPLUS_SM8550_BATT_CHG_EN		24
 +#define OPLUS_SM8550_BATT_SET_PDO	25
++#define OPLUS_SM8550_BATT_BATTERY_AUTH	30
++#define OPLUS_SM8550_BATT_ADSP_GAUGE_INIT	38
  
  #define BATTMGR_USB_PROPERTY_GET	0x32
  #define BATTMGR_USB_PROPERTY_SET	0x33
-@@ -149,6 +151,15 @@ enum oplus_vooc_status {
+@@ -109,6 +113,7 @@ enum qcom_battmgr_variant {
+  * while it charges, restarts a stalled handshake and guards the USB
+  * connector temperature. Stock PMIC GLINK IDs:
+  */
++#define OPLUS_SM8550_USB_VBUS_COLLAPSE_STATUS	14
+ #define OPLUS_SM8550_USB_VOOCPHY_STATUS		15
+ #define OPLUS_SM8550_USB_VOOCPHY_ENABLE		16
+ #define OPLUS_SM8550_USB_VOOCPHY_RESET_AGAIN	28
+@@ -149,6 +154,15 @@ enum oplus_vooc_status {
  /* Stock waits this long after the handshake starts for the fast path. */
  #define OPLUS_VOOC_HANDSHAKE_MS		8500
  
@@ -43,7 +54,7 @@ index 746c7da..ad0f63f 100644
  #define BATTMGR_WLS_PROPERTY_GET	0x34
  #define BATTMGR_WLS_PROPERTY_SET	0x35
  #define WLS_ONLINE			0
-@@ -348,6 +359,7 @@ struct qcom_battmgr_info {
+@@ -348,6 +362,7 @@ struct qcom_battmgr_info {
  	unsigned int charge_count;
  	unsigned int charge_ctrl_start;
  	unsigned int charge_ctrl_end;
@@ -51,10 +62,11 @@ index 746c7da..ad0f63f 100644
  	char model_number[BATTMGR_STRING_LEN];
  	char serial_number[BATTMGR_STRING_LEN];
  	char oem_info[BATTMGR_STRING_LEN];
-@@ -423,6 +435,12 @@ struct qcom_battmgr_oplus {
+@@ -423,6 +438,13 @@ struct qcom_battmgr_oplus {
  	bool input_suspended;
  	bool charge_inhibited;
  	bool charge_state_valid;
++	bool pd_gauge_ready;
 +	bool pd_attempted;
 +	bool pd_requested;
 +	bool pd_verified;
@@ -64,7 +76,7 @@ index 746c7da..ad0f63f 100644
  	u32 value;
  	struct qcom_battmgr_vooc vooc;
  };
-@@ -629,6 +647,8 @@ static const u8 sm8350_bat_prop_map[] = {
+@@ -629,6 +651,8 @@ static const u8 sm8350_bat_prop_map[] = {
  	[POWER_SUPPLY_PROP_POWER_NOW] = BATT_POWER_NOW,
  	[POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD] = BATT_CHG_CTRL_START_THR,
  	[POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD] = BATT_CHG_CTRL_END_THR,
@@ -73,7 +85,7 @@ index 746c7da..ad0f63f 100644
  };
  
  /*
-@@ -874,6 +894,12 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
+@@ -874,6 +898,12 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
  	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
  		val->intval = battmgr->info.charge_ctrl_end;
  		break;
@@ -86,7 +98,7 @@ index 746c7da..ad0f63f 100644
  	case POWER_SUPPLY_PROP_MANUFACTURE_YEAR:
  		val->intval = battmgr->info.year;
  		break;
-@@ -1200,6 +1226,8 @@ static const enum power_supply_property sm8550_bat_props[] = {
+@@ -1200,6 +1230,8 @@ static const enum power_supply_property sm8550_bat_props[] = {
  	POWER_SUPPLY_PROP_POWER_NOW,
  	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
  	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
@@ -95,7 +107,7 @@ index 746c7da..ad0f63f 100644
  };
  
  static const struct power_supply_desc sm8550_bat_psy_desc = {
-@@ -1435,8 +1463,12 @@ static int qcom_battmgr_usb_set_property(struct power_supply *psy,
+@@ -1435,8 +1467,12 @@ static int qcom_battmgr_usb_set_property(struct power_supply *psy,
  	}
  
  	mutex_lock(&battmgr->lock);
@@ -110,7 +122,7 @@ index 746c7da..ad0f63f 100644
  	mutex_unlock(&battmgr->lock);
  
  	return ret;
-@@ -1977,6 +2009,9 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+@@ -1977,9 +2013,16 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
  		case BATT_CHG_CTRL_END_THR:
  			battmgr->info.charge_ctrl_end = le32_to_cpu(resp->intval.value);
  			break;
@@ -120,7 +132,40 @@ index 746c7da..ad0f63f 100644
  		case BATT_CHG_CTRL_LIM_MAX:
  			battmgr->charge_limit.max_ua = le32_to_cpu(resp->intval.value);
  			break;
-@@ -2299,6 +2334,8 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
++		case OPLUS_SM8550_BATT_BATTERY_AUTH:
++			if (battmgr->variant == OPLUS_BATTMGR_SM8550)
++				battmgr->oplus.value = le32_to_cpu(resp->intval.value);
++			break;
+ 		default:
+ 			dev_warn(battmgr->dev, "unknown property %#x\n", property);
+ 			break;
+@@ -2039,6 +2082,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+ 			battmgr->usb.usb_type = qcom_battmgr_oplus_usb_type(
+ 						le32_to_cpu(resp->intval.value));
+ 			break;
++		case OPLUS_SM8550_USB_VBUS_COLLAPSE_STATUS:
+ 		case OPLUS_SM8550_USB_VOOCPHY_STATUS:
+ 		case OPLUS_SM8550_USB_VOOCPHY_ENABLE:
+ 			battmgr->oplus.value = le32_to_cpu(resp->intval.value);
+@@ -2282,6 +2326,17 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
+ 	}
+ 
+ 	if (battmgr->variant == OPLUS_BATTMGR_SM8550) {
++		/*
++		 * Stock SM8550 initializes the ADSP gauge at probe and after
++		 * service recovery. Do not change any charging current vote.
++		 */
++		ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_SET,
++						   OPLUS_SM8550_BATT_ADSP_GAUGE_INIT, 1);
++		battmgr->oplus.pd_gauge_ready = !ret;
++		if (ret)
++			dev_warn(battmgr->dev, "SM8550 PD: ADSP gauge init failed: %d\n", ret);
++		else
++			dev_info(battmgr->dev, "SM8550 PD: ADSP gauge init acknowledged\n");
+ 		battmgr->oplus.charge_state_valid = false;
+ 		schedule_work(&battmgr->oplus_charging_work);
+ 		power_supply_changed(battmgr->bat_psy);
+@@ -2299,6 +2354,8 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
  			 * plug rather than resume a session it lost.
  			 */
  			vooc->blocked = vooc->service_seen;
@@ -129,7 +174,7 @@ index 746c7da..ad0f63f 100644
  			vooc->service_seen = true;
  			vooc->enabled = false;
  			vooc->handshake = false;
-@@ -2589,6 +2626,7 @@ static DEFINE_MUTEX(qcom_battmgr_vooc_lock);
+@@ -2589,6 +2646,7 @@ static DEFINE_MUTEX(qcom_battmgr_vooc_lock);
  static struct qcom_battmgr *qcom_battmgr_vooc_dev;
  
  static bool vooc_allowed;
@@ -137,7 +182,7 @@ index 746c7da..ad0f63f 100644
  static unsigned int vooc_cool_down;
  
  static int qcom_battmgr_vooc_param_set(const char *val, const struct kernel_param *kp)
-@@ -2626,6 +2664,33 @@ static const struct kernel_param_ops qcom_battmgr_vooc_ops = {
+@@ -2626,6 +2684,33 @@ static const struct kernel_param_ops qcom_battmgr_vooc_ops = {
  module_param_cb(vooc, &qcom_battmgr_vooc_ops, &vooc_allowed, 0644);
  MODULE_PARM_DESC(vooc, "Allow SUPERVOOC on OnePlus SM8550 boards with USB connector thermistors");
  
@@ -171,7 +216,7 @@ index 746c7da..ad0f63f 100644
  static int qcom_battmgr_vooc_cool_set(const char *val, const struct kernel_param *kp)
  {
  	struct qcom_battmgr *battmgr;
-@@ -2731,6 +2796,232 @@ static const char *qcom_battmgr_vooc_veto(struct qcom_battmgr *battmgr, const in
+@@ -2731,6 +2816,253 @@ static const char *qcom_battmgr_vooc_veto(struct qcom_battmgr *battmgr, const in
  	return NULL;
  }
  
@@ -196,6 +241,8 @@ index 746c7da..ad0f63f 100644
 +
 +	if (!READ_ONCE(pd_9v_allowed))
 +		return "disabled";
++	if (!oplus->pd_gauge_ready)
++		return "ADSP gauge initialization unavailable";
 +	if (READ_ONCE(oplus->otg_state) || oplus->vooc.enabled ||
 +	    oplus->vooc.handshake || oplus->vooc.ongoing ||
 +	    oplus->vooc.buck_suspended)
@@ -208,6 +255,20 @@ index 746c7da..ad0f63f 100644
 +					  BATT_HEALTH, 0) ||
 +	    battmgr->status.health != POWER_SUPPLY_HEALTH_GOOD)
 +		return "battery health unavailable or not good";
++	/* Verify stock authentication and keep the conservative 4.10 V/cell gate. */
++	if (qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET,
++					  OPLUS_SM8550_BATT_BATTERY_AUTH, 0) ||
++	    battmgr->oplus.value != 1)
++		return "battery authentication unavailable or not confirmed";
++	if (qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET,
++					  BATT_VOLT_NOW, 0) ||
++	    !battmgr->status.voltage_now ||
++	    battmgr->status.voltage_now >= 4100000U * oplus_sm8550_cells(battmgr))
++		return "cell voltage limit or unavailable voltage";
++	if (qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_GET,
++					  OPLUS_SM8550_USB_VBUS_COLLAPSE_STATUS, 0) ||
++	    battmgr->oplus.value)
++		return "VBUS collapse or unavailable status";
 +	if (qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET,
 +					  BATT_CAPACITY, 0) ||
 +	    battmgr->status.percent >= 100 ||
@@ -277,6 +338,8 @@ index 746c7da..ad0f63f 100644
 +	int ret;
 +
 +	if (!battmgr->usb.online) {
++		if (oplus->pd_attempted || oplus->pd_requested)
++			dev_info(battmgr->dev, "SM8550 PD: USB detached, new attachment armed\n");
 +		oplus->pd_attempted = false;
 +		oplus->pd_requested = false;
 +		oplus->pd_verified = false;
@@ -304,8 +367,11 @@ index 746c7da..ad0f63f 100644
 +
 +	if (!oplus->pd_requested) {
 +		if (veto || battmgr->usb.voltage_now < SM8550_PD_5V_MIN_UV ||
-+		    battmgr->usb.voltage_now > SM8550_PD_5V_MAX_UV)
++		    battmgr->usb.voltage_now > SM8550_PD_5V_MAX_UV) {
++			dev_info_ratelimited(battmgr->dev, "SM8550 PD: 9 V not requested: %s\n",
++					     veto ?: "initial VBUS out of range");
 +			return;
++		}
 +		oplus->pd_attempted = true;
 +		ret = qcom_battmgr_sm8550_pd_cap(battmgr);
 +		if (ret) {
@@ -404,7 +470,7 @@ index 746c7da..ad0f63f 100644
  /*
   * Decide every few seconds while a charger is attached whether the ADSP may
   * charge fast, and keep USB_VOOCPHY_ENABLE and the PMIC charger in line.
-@@ -2751,7 +3042,9 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
+@@ -2751,7 +3083,9 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
  	if (!battmgr->service_up || !vooc->supported)
  		goto out_unlock;
  	/* Nothing to undo: vooc_param_set queues vooc_check_work immediately on vooc=1. */
@@ -415,7 +481,21 @@ index 746c7da..ad0f63f 100644
  		goto out_unlock;
  
  	for (i = 0; i < ARRAY_SIZE(vooc->port); i++) {
-@@ -2819,6 +3112,8 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
+@@ -2775,6 +3109,13 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
+ 		goto out_unlock;
+ 	online = battmgr->usb.online;
+ 
++	/*
++	 * Clear the per-attachment PD state as soon as USB_ONLINE is read
++	 * successfully as zero, before other VOOC requests can fail.
++	 */
++	if (!online)
++		qcom_battmgr_sm8550_pd_check(battmgr, port_mc);
++
+ 	if (online) {
+ 		veto = qcom_battmgr_vooc_veto(battmgr, port_mc);
+ 	} else {
+@@ -2819,6 +3160,8 @@ static void qcom_battmgr_vooc_check_worker(struct work_struct *work)
  		qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_SET,
  					      OPLUS_SM8550_BATT_SET_MATCH_TEMP,
  					      battmgr->status.temperature);
@@ -424,7 +504,7 @@ index 746c7da..ad0f63f 100644
  out_unlock:
  	mutex_unlock(&battmgr->lock);
  	/* Unplugged with nothing to watch: the next plug event restarts this. */
-@@ -2951,6 +3246,15 @@ static void qcom_battmgr_vooc_teardown(void *data)
+@@ -2951,6 +3294,15 @@ static void qcom_battmgr_vooc_teardown(void *data)
  	cancel_delayed_work_sync(&battmgr->vooc_check_work);
  
  	mutex_lock(&battmgr->lock);
@@ -441,5 +521,5 @@ index 746c7da..ad0f63f 100644
  	    !qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_SET,
  					   OPLUS_SM8550_USB_VOOCPHY_ENABLE, 0)) {
 -- 
-2.51.0
+2.56.1
 
